@@ -201,12 +201,15 @@ class WebSurferSystem(BaseSystem):
                 logging.info(f"Initialized FaraAgent with start page: {start_page}")
                 print(f"Running task: {question_text}")
                 print("----------------------------------------")
-                final_answer, all_actions, all_observations = await agent.run(question_text)
+                final_answer, all_actions, all_observations, trajectory = await agent.run(question_text)
                 final_answer_store.final_answer = final_answer
                 break  # Exit the retry loop if successful
                 # Close the agent and browser
                 await agent.close()
 
+            # Save the trajectory
+            with open(os.path.join(output_dir, "trajectory.json"), "w", encoding="utf-8") as f:
+                json.dump(trajectory, f, ensure_ascii=False, indent=2)
 
             # look at the output dir for any file that looks like screenshot{i}.png where i is an integer and nothing else
             screenshot_files = [f for f in os.listdir(output_dir) if f.startswith("screenshot") and f.endswith(".png")]

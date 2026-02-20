@@ -5,6 +5,7 @@ import json
 import ast
 import io
 import os
+import time
 from PIL import Image
 from typing import List, Tuple, Dict
 from urllib.parse import quote_plus
@@ -356,6 +357,8 @@ class FaraAgent:
 
         all_actions = []
         all_observations = []
+        trajectory = {}
+        previous_steps_summary = []
         final_answer = "<no_answer>"
         is_stop_action = False
         for i in range(self.max_rounds):
@@ -370,6 +373,9 @@ class FaraAgent:
                     raise RuntimeError(
                         "Captcha timed out, unable to proceed with web surfing."
                     )
+
+            current_url = await self._playwright_controller.get_page_url(self._page)
+            page_title = await self._page.title()
 
             function_call, raw_response = await self.generate_model_call(
                 is_first_round, scaled_screenshot if is_first_round else None
@@ -390,13 +396,68 @@ class FaraAgent:
                 new_screenshot,
                 action_description,
             ) = await self.execute_action(function_call)
+            action_timestamp = time.time()
             all_observations.append(action_description)
             self.logger.debug(f"Observation#{i+1}: {action_description}")
             print(f"Observation#{i+1}: {action_description}")
+
+            # Build trajectory step in the requested format.
+            # function_call[0].arguments has viewport-space coordinates
+            # after execute_action (proc_coords already applied).
+            executed_args = function_call[0].arguments
+            action_name = executed_args.get("action", function_call[0].name)
+            action_detail = {k: v for k, v in executed_args.items() if k not in ("action", "thoughts")}
+            arg_parts = [f"{k}={repr(v)}" for k, v in action_detail.items()]
+            action_str = f"{action_name}({', '.join(arg_parts)})"
+
+            prompt_lines = [f"# GOAL\n{user_message}\n"]
+            if previous_steps_summary:
+                prompt_lines.append("# PREVIOUS STEPS")
+                for ps in previous_steps_summary:
+                    prompt_lines.append(
+                        f"## Step {ps['step']}\n"
+                        f"THOUGHT: {ps['thought']}\n"
+                        f"ACTION: {ps['action_str']}"
+                    )
+            prompt_lines.append(
+                f"\n# CURRENTLY ACTIVE PAGE\n"
+                f"Page 0: {page_title} | {current_url}\n\n"
+                f"# NEXT STEP\n"
+            )
+            prompt_text = "\n".join(prompt_lines)
+
+            step_key = str(i + 1)
+            trajectory[step_key] = {
+                "screenshot": f"screenshot{i}.png" if self.save_screenshots else None,
+                "other_obs": {
+                    "prompt": prompt_text,
+                    "page_index": 0,
+                    "url": current_url,
+                    "open_pages_titles": [page_title],
+                },
+                "action": {
+                    "action_str": action_str,
+                    "action_description": action_description,
+                    "action_output": {
+                        "thought": thoughts,
+                        "action": action_detail,
+                        "action_name": action_name,
+                    },
+                },
+                "error": None,
+                "action_timestamp": action_timestamp,
+                "raw_output": raw_response,
+            }
+            previous_steps_summary.append({
+                "step": i + 1,
+                "thought": thoughts,
+                "action_str": action_str,
+            })
+
             if is_stop_action:
                 final_answer = thoughts
                 break
-        return final_answer, all_actions, all_observations
+        return final_answer, all_actions, all_observations, trajectory
 
     async def generate_model_call(
         self, is_first_round: bool, first_screenshot: Image.Image | None = None
