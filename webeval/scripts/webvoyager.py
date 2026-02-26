@@ -12,7 +12,8 @@ from webeval.eval_result import EvalResult, Stage
 from arg_parsing import get_eval_args
 
 
-DEFAULT_DATA_URL = '../data/webvoyager/WebVoyager_data_08312025.jsonl'
+#DEFAULT_DATA_URL = '../data/webvoyager/WebVoyager_data_08312025.jsonl'
+DEFAULT_DATA_URL = '../data/webvoyager/WebVoyager_data_08312025_FARA_time_corrected.jsonl'
 
 class Callback:
     def __init__(self):
