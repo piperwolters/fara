@@ -173,6 +173,56 @@ class Trajectory:
             self.actions = [e['arguments'] for e in self.events if e.get('action', None) is not None]
             self.thoughts = [a['thoughts'] for a in self.actions]
             self.actions = [json.dumps({k: v for k, v in a.items() if k != 'thoughts'}) for a in self.actions]
+
+        # Fallback: if no actions were extracted from web_surfer.log, try trajectory.json
+        # FaraAgent logs WebSurferEvents at DEBUG level which may be filtered out,
+        # but it always writes a complete trajectory.json with action data.
+        if not self.actions:
+            self._load_actions_from_trajectory_json()
+
+    def _load_actions_from_trajectory_json(self):
+        """Fall back to trajectory.json for action/thought data.
+
+        FaraAgent writes a trajectory.json with step-keyed entries containing
+        action_output.thought and action_output.action (the argument dict).
+        This is used when web_surfer.log has no structured action events
+        (e.g. because WebSurferEvents were logged at DEBUG level).
+        """
+        traj_path = self.path / 'trajectory.json'
+        if not traj_path.exists():
+            return
+
+        with open(traj_path, 'r', encoding='utf-8') as f:
+            traj_data = json.load(f)
+
+        actions = []
+        thoughts = []
+        for step_key in sorted(traj_data.keys(), key=lambda k: int(k)):
+            step = traj_data[step_key]
+            action_info = step.get('action')
+            if action_info is None:
+                continue
+            action_output = action_info.get('action_output') or {}
+            thought = action_output.get('thought', '')
+            action_args = action_output.get('action')
+            action_name = action_output.get('action_name', 'unknown')
+
+            if action_args is not None:
+                if isinstance(action_args, dict):
+                    action_args['action'] = action_name
+                    actions.append(json.dumps(action_args))
+                else:
+                    actions.append(json.dumps({'action': action_name}))
+            elif action_info.get('action_str'):
+                actions.append(action_info['action_str'])
+            else:
+                continue
+            thoughts.append(thought)
+
+        if actions:
+            self.actions = actions
+            self.thoughts = thoughts
+
     @property
     def is_aborted(self):
         return self.answer.is_aborted
