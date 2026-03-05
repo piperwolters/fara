@@ -199,9 +199,15 @@ class WebSurferSystem(BaseSystem):
 
                 await agent.initialize()
                 logging.info(f"Initialized FaraAgent with start page: {start_page}")
-                print(f"Running task: {question_text}")
-                print("----------------------------------------")
-                final_answer, all_actions, all_observations, trajectory = await agent.run(question_text)
+                low_level_steps = example_data.get("low_level")
+                if isinstance(low_level_steps, list) and len(low_level_steps) > 0:
+                    logging.info(f"Running task with {len(low_level_steps)} low-level steps (same env)")
+                    print(f"Running task with {len(low_level_steps)} low-level steps (same env)")
+                    final_answer, all_actions, all_observations, trajectory = await agent.run_multi_step(low_level_steps)
+                else:
+                    print(f"Running task: {question_text}")
+                    print("----------------------------------------")
+                    final_answer, all_actions, all_observations, trajectory = await agent.run(question_text)
                 final_answer_store.final_answer = final_answer
                 break  # Exit the retry loop if successful
                 # Close the agent and browser

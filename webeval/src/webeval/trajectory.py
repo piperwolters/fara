@@ -133,7 +133,9 @@ class Trajectory:
         self.latest_screenshot = self.path / 'screenshot_scaled.png'
         answer_files = list(self.path.glob('*_answer.json'))
         if len(answer_files) != 1:
-            raise ValueError(f"Expected exactly one answer file in {self.path}, found {len(answer_files)}")
+            answer_files = list(self.path.glob('*_final_answer.json'))
+        if len(answer_files) != 1:
+            raise ValueError(f"Expected exactly one answer file (*_answer.json or *_final_answer.json) in {self.path}, found {len(answer_files)}")
         self.answer = FinalAnswer.load(answer_files[0])
         if self.answer and self.answer.is_rel_paths:
             self.answer.screenshots = [self.path / f for f in self.answer.screenshots]
