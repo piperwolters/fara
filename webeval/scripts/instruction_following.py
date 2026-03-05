@@ -99,6 +99,7 @@ def main():
             gpt_solver_model_name=args.gpt_solver_model_name,
             fn_call_template=args.fn_call_template,
             step_budgets=args.step_budgets,
+            max_rounds_per_step=args.max_rounds_per_step,
         )
 
         mlflow.log_param("data_json", args.data_json)
@@ -117,6 +118,7 @@ def main():
 
         mlflow.log_param("subsample", args.subsample)
         mlflow.log_param("processes", args.processes)
+        mlflow.log_param("max_rounds_per_step", args.max_rounds_per_step)
         mlflow.log_param("max_error_task_retries", args.max_error_task_retries)
         experiment.run(
             model_ref=model_ref,

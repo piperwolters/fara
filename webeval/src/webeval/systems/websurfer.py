@@ -70,11 +70,13 @@ class WebSurferSystem(BaseSystem):
         gpt_solver_model_name: Optional[str] = None, # used for gpt_solver to specify the model name
         fn_call_template: str = "default",
         step_budgets: List[int] = None,
-        save_env_state: bool = False
+        save_env_state: bool = False,
+        max_rounds_per_step: int = 15,
     ) -> None:
         super().__init__(system_name)
         self.web_surfer_model_type = web_surfer_model_type
         self.max_rounds = max_rounds
+        self.max_rounds_per_step = max_rounds_per_step
         self.websurfer_client_cfg = websurfer_client_cfg
         self.answer_agent_client_cfg = answer_agent_client_cfg
         self.start_on_target_url = start_on_target_url
@@ -194,6 +196,7 @@ class WebSurferSystem(BaseSystem):
                     downloads_folder=output_dir,
                     save_screenshots=True,
                     max_rounds=self.max_rounds,
+                    max_rounds_per_step=self.max_rounds_per_step,
                     logger = logger
                 )
 

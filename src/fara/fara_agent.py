@@ -56,6 +56,7 @@ class FaraAgent:
         fn_call_template: str = "default",
         model_call_timeout: int = 20,
         max_rounds: int = 10,
+        max_rounds_per_step: int | None = None,
         save_screenshots: bool = False,
         logger: logging.Logger | None = None,
     ):
@@ -71,6 +72,7 @@ class FaraAgent:
         self.fn_call_template = fn_call_template
         self.model_call_timeout = model_call_timeout
         self.max_rounds = max_rounds
+        self.max_rounds_per_step = max_rounds_per_step if max_rounds_per_step is not None else 15
         self.max_url_chars = self.MAX_URL_LENGTH
         if save_screenshots and self.downloads_folder is None:
             assert False, "downloads_folder must be set if save_screenshots is True"
@@ -328,6 +330,187 @@ class FaraAgent:
         return self.convert_resized_coords_to_original(
             [tgt_x, tgt_y], im_w, im_h, og_im_w, og_im_h
         )
+
+    async def _run_until_stop(
+        self,
+        step_instruction: str,
+        is_first_step: bool,
+        scaled_screenshot: Image.Image | None = None,
+    ) -> Tuple[str, Dict, List[str], List[str]]:
+        """Run the agent for a single step instruction until the model returns stop/terminate.
+        Used by run_multi_step to chain low-level steps on the same browser session.
+        Returns: (final_answer, trajectory_part, all_actions_part, all_observations_part)
+        """
+        if scaled_screenshot is None:
+            scaled_screenshot = await self._get_scaled_screenshot()
+        if self.save_screenshots:
+            await self._playwright_controller.get_screenshot(
+                self._page,
+                path=os.path.join(
+                    self.downloads_folder, f"screenshot{self._num_actions}.png"
+                ),
+            )
+        self._chat_history.append(
+            UserMessage(
+                content=[ImageObj.from_pil(scaled_screenshot), step_instruction],
+                is_original=is_first_step,
+            )
+        )
+        all_actions = []
+        all_observations = []
+        trajectory = {}
+        previous_steps_summary = []
+        final_answer = "<no_answer>"
+        rounds_limit = self.max_rounds_per_step
+        for i in range(rounds_limit):
+            is_first_round = i == 0
+            if not self.browser_manager._captcha_event.is_set():
+                self.logger.info("Waiting 60s for captcha to finish...")
+                captcha_solved = await self.wait_for_captcha_with_timeout(60)
+                if (
+                    not captcha_solved
+                    and not self.browser_manager._captcha_event.is_set()
+                ):
+                    raise RuntimeError(
+                        "Captcha timed out, unable to proceed with web surfing."
+                    )
+            current_url = await self._playwright_controller.get_page_url(self._page)
+            page_title = await self._page.title()
+            function_call, raw_response = await self.generate_model_call(
+                is_first_round, scaled_screenshot if is_first_round else None
+            )
+            assert isinstance(raw_response, str)
+            all_actions.append(raw_response)
+            thoughts, action_dict = self._parse_thoughts_and_action(raw_response)
+            action_args = action_dict.get("arguments", {})
+            action = action_args["action"]
+            self.logger.info(
+                f"[Step instruction: {step_instruction}] Thought #{i+1}/{rounds_limit}: {thoughts} | Action #{i+1}: {action} | args: {json.dumps(action_args)}"
+            )
+            self.logger.debug(
+                f"\nThought #{i+1}: {thoughts}\nAction #{i+1}: executing tool '{action}' with arguments {json.dumps(action_args)}"
+            )
+            print(
+                f"\n  Thought #{i+1}: {thoughts}\n  Action #{i+1}: {action} {action_args}"
+            )
+            (
+                is_stop_action,
+                new_screenshot,
+                action_description,
+            ) = await self.execute_action(function_call)
+            action_timestamp = time.time()
+            all_observations.append(action_description)
+            self.logger.info(f"Observation#{i+1}: {action_description}")
+            self.logger.debug(f"Observation#{i+1}: {action_description}")
+            print(f"  Observation#{i+1}: {action_description}")
+            executed_args = function_call[0].arguments
+            action_name = executed_args.get("action", function_call[0].name)
+            action_detail = {k: v for k, v in executed_args.items() if k not in ("action", "thoughts")}
+            arg_parts = [f"{k}={repr(v)}" for k, v in action_detail.items()]
+            action_str = f"{action_name}({', '.join(arg_parts)})"
+            prompt_lines = [f"# GOAL\n{step_instruction}\n"]
+            if previous_steps_summary:
+                prompt_lines.append("# PREVIOUS STEPS")
+                for ps in previous_steps_summary:
+                    prompt_lines.append(
+                        f"## Step {ps['step']}\n"
+                        f"THOUGHT: {ps['thought']}\n"
+                        f"ACTION: {ps['action_str']}"
+                    )
+            prompt_lines.append(
+                f"\n# CURRENTLY ACTIVE PAGE\n"
+                f"Page 0: {page_title} | {current_url}\n\n"
+                f"# NEXT STEP\n"
+            )
+            prompt_text = "\n".join(prompt_lines)
+            step_key = str(i + 1)
+            trajectory[step_key] = {
+                "screenshot": f"screenshot{self._num_actions}.png" if self.save_screenshots else None,
+                "other_obs": {
+                    "prompt": prompt_text,
+                    "page_index": 0,
+                    "url": current_url,
+                    "open_pages_titles": [page_title],
+                },
+                "action": {
+                    "action_str": action_str,
+                    "action_description": action_description,
+                    "action_output": {
+                        "thought": thoughts,
+                        "action": action_detail,
+                        "action_name": action_name,
+                    },
+                },
+                "error": None,
+                "action_timestamp": action_timestamp,
+                "raw_output": raw_response,
+            }
+            previous_steps_summary.append({
+                "step": i + 1,
+                "thought": thoughts,
+                "action_str": action_str,
+            })
+            if is_stop_action:
+                final_answer = thoughts
+                self.logger.info(
+                    f"*** STEP DONE *** Instruction: {step_instruction!r} | Final answer: {final_answer!r}"
+                )
+                print(
+                    "\n  " + "=" * 60
+                    + "\n  *** STEP DONE ***"
+                    + f"\n  Instruction: {step_instruction!r}"
+                    + f"\n  Final answer: {final_answer!r}"
+                    + "\n  " + "=" * 60 + "\n"
+                )
+                break
+        return final_answer, trajectory, all_actions, all_observations
+
+    async def run_multi_step(self, instructions: List[str]) -> Tuple:
+        """Run the agent on a sequence of low-level step instructions on the same browser session.
+        For each instruction, the agent runs until it outputs stop/terminate (step complete),
+        then the next instruction is fed without resetting the environment.
+        Returns the same shape as run(): (final_answer, all_actions, all_observations, trajectory).
+        """
+        await self.initialize()
+        assert self._page is not None, "Page should be initialized"
+        if not instructions:
+            return "<no_answer>", [], [], {}
+        all_actions = []
+        all_observations = []
+        full_trajectory = {}
+        global_step = 0
+        scaled_screenshot = await self._get_scaled_screenshot()
+        final_answer = "<no_answer>"
+        for step_idx, step_instruction in enumerate(instructions):
+            step_instruction = (step_instruction or "").strip()
+            if not step_instruction:
+                continue
+            step_num = step_idx + 1
+            self.logger.info(
+                f">>> LOW-LEVEL STEP {step_num}/{len(instructions)}: {step_instruction!r}"
+            )
+            print(
+                f"\n>>> LOW-LEVEL STEP {step_num}/{len(instructions)}: {step_instruction!r}\n"
+            )
+            final_answer, traj_part, actions_part, obs_part = await self._run_until_stop(
+                step_instruction,
+                is_first_step=(step_idx == 0),
+                scaled_screenshot=scaled_screenshot,
+            )
+            all_actions.extend(actions_part)
+            all_observations.extend(obs_part)
+            for k in sorted(traj_part.keys(), key=lambda x: int(x)):
+                global_step += 1
+                full_trajectory[str(global_step)] = traj_part[k]
+            self.logger.info(
+                f"<<< STEP {step_num}/{len(instructions)} COMPLETE (moving to next step)"
+            )
+            print(
+                f"<<< STEP {step_num}/{len(instructions)} COMPLETE (moving to next step)\n"
+            )
+            if step_idx < len(instructions) - 1:
+                scaled_screenshot = await self._get_scaled_screenshot()
+        return final_answer, all_actions, all_observations, full_trajectory
 
     async def run(self, user_message: str) -> Tuple:
         """Run the agent with a user message."""
