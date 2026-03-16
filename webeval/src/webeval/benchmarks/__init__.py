@@ -6,6 +6,7 @@ from .webvoyager.webvoyager import WebVoyagerBenchmark
 # from .aurora.aurora import AuroraBenchmark
 from .om2w.om2w import OnlineM2WBenchmark
 from .instruction_following import InstructionFollowingBenchmark
+from .webtailbench import WebTailBenchBenchmark
 # from .holdout.holdout import HoldoutBenchmark
 # from .deepshop.deepshop import DeepShopBenchmark
 # from .browsecomp.browsecomp import BrowseCompBenchmark
@@ -26,6 +27,7 @@ __all__ = [
     # "AuroraBenchmark",
     "OnlineM2WBenchmark",
     "InstructionFollowingBenchmark",
+    "WebTailBenchBenchmark",
     # "HoldoutBenchmark",
     # "DeepShopBenchmark",
     # "BrowseCompBenchmark",
