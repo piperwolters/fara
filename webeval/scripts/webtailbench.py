@@ -47,6 +47,11 @@ class Callback:
 def main():
     args = get_eval_args(add_webtailbench_args)
 
+    # WebTailBench: 30 max steps, single round (no step-budget scoring)
+    args.max_rounds = 30
+    args.step_budgets = []
+    args.max_rounds_per_step = 30
+
     if args.browserbase:
         assert os.environ.get("BROWSERBASE_API_KEY"), "BROWSERBASE_API_KEY must be set"
         assert os.environ.get("BROWSERBASE_PROJECT_ID"), "BROWSERBASE_PROJECT_ID must be set"
